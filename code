@@ -1,0 +1,201 @@
+import requests
+from lxml import html
+from config import headers, cookies
+import time
+import json
+from openpyxl import Workbook
+import csv
+
+search = input('Какие вещи ищем? ')
+
+def change_price(x):
+    x = x[0]
+    x = x.replace('\xa0', '')
+    return x
+
+max_page = 1
+cards = []
+links = []
+products = []
+sizes_ = ''
+desc_ = ''
+
+n=1
+is_products = 0
+
+while True:
+    params = {
+        'st': f'{search}',
+        'page': f'{max_page}',
+    }
+    url = f'https://brandshop.ru/search/?st={search}&page={max_page}'
+    response = requests.get(url, headers=headers, cookies=cookies, params=params)
+    if response.status_code == 200:
+        original_text = html.fromstring(response.text)
+
+
+        if original_text.xpath('//div[@class="blank-page__title font font_title-l"]/text()'):
+
+            print(original_text.xpath('//div[@class="blank-page__title font font_title-l"]/text()')[0])
+
+            break
+
+        is_products+=1
+        cards_ = original_text.xpath('//div[@class="product-card"]')
+        cards.extend(cards_)
+        print(f'с страницы {max_page} собрано {len(cards_)} карточек товаров')
+        print(response.url)
+        if not original_text.xpath('//li[@class="pagination__item pagination__item_arrow pagination__item_next"]'):
+            break
+        max_page += 1
+    else:
+        print('Error, try repeat')
+        time.sleep(1)
+        response = requests.get(url, headers=headers, cookies=cookies)
+        if response.status_code != 200:
+            print('Error')
+            max_page+=1
+        original_text = html.fromstring(response.text)
+        cards_ = original_text.xpath('//div[@class="product-card"]')
+        cards.extend(cards_)
+        print(f'с страницы {max_page} собрано {len(cards_)} карточек товаров')
+        if not original_text.xpath('//li[@class="pagination__item pagination__item_arrow pagination__item_next"]'):
+            break
+        max_page += 1
+
+for card in cards:
+    link = card.xpath('./a[@class="product-card__link"]/@href')
+    link_ = 'https://brandshop.ru'+link[0]
+    links.append('https://brandshop.ru'+link[0] if link else 'Нет ссылки')
+
+
+for urll in links:
+    responsee = requests.get(urll, cookies=cookies, headers=headers)
+    original_textt = html.fromstring(responsee.text)
+    name = original_textt.xpath('//span[@class="product-page__subheader font font_m font_grey"]/text()')
+
+    if not name:
+        name = 'Нет имени'
+    else: name = name[0]
+
+    price = original_textt.xpath('//div[@class="product-order__price-wrapper"]/span/text()')
+
+    if price:
+        price = change_price(price)
+    else:
+        price = 'Нет цены'
+
+    size = original_textt.xpath('//div[@class="product-plate product-page__plate"]/div[@class="product-plate__item_active product-plate__item font font_sm" or @class="product-plate__item font font_sm"]/text()')
+
+    if not size:
+        size = 'Нет размеров'
+
+    if type(size) == list:
+
+        for size_ in size:
+            sizes_ += f'{size_} '
+
+    description = original_textt.xpath('//div[@itemprop="description"]/div/ul/li/text()')
+
+    if  not description:
+        description = 'Нет описания'
+
+    if type(description) == list:
+
+        for descr_ in description:
+            desc_ += f'{descr_},'
+
+    code = original_textt.xpath('(//div[@class="product-data__name font_m"])[2]/text()')
+
+    if not code:
+        code = 'У товара нет кода'
+    else:
+        code = code[0]
+
+    products.append({
+        'Имя': name,
+        'Цена': price,
+        'Размер': sizes_,
+        'Описание': desc_,
+        'Ссылка': links[n-1],
+        'Код товара': code
+    })
+    print(f'Информация собрана с {n} товаров! Осталось {len(cards)-n} товаров!')
+    n+=1
+
+if is_products ==1:
+    formats = ['JSON', 'xlsx', 'csv']
+    while True:
+        formatt = input('Как сохраним данные? JSON/xlsx/csv ')
+        if formatt in formats:
+            break
+        else:
+            print('Ошибка! Выберите предложенный формат сохранения.\n')
+
+
+
+def jsonn():
+    try:
+        with open('Brandshop.json', 'w', encoding='utf-8') as file:
+            json.dump(products, file, ensure_ascii=False, indent=4)
+        print(f'Сохранение данных в {formatt} формат прошло успешно!')
+    except: print('Ошибка сохранения данных, попробуйте еще раз')
+
+def xlsxx():
+    try:
+        wb = Workbook()
+        wb.create_sheet('Brandshop')
+        brandshop = wb['Brandshop']
+        if 'Sheet' in wb.sheetnames:
+            wb.remove(wb['Sheet'])
+
+        words = products[0].keys()
+        letters = ['A', 'B', 'C', 'D', 'E', 'F']
+        for letter, word in zip(letters, words):
+            brandshop[f'{letter}1'].value = word
+
+        for count in range(2, len(cards)+2):
+            brandshop[f'A{count}'].value = products[count-2]['Имя']
+            brandshop[f'B{count}'].value = products[count - 2]['Цена']
+            brandshop[f'C{count}'].value = products[count - 2]['Размер']
+            brandshop[f'D{count}'].value = products[count - 2]['Описание']
+            brandshop[f'E{count}'].value = products[count - 2]['Ссылка']
+            brandshop[f'F{count}'].value = products[count - 2]['Код товара']
+
+        wb.save('Brandshop.xlsx')
+        print(f'Сохранение данных в {formatt} формат прошло успешно!')
+    except: print('Ошибка сохранения данных, попробуйте еще раз')
+
+
+def csvv():
+    try:
+        with open('brandshop.csv', 'w', encoding='utf=8', newline='') as file:
+            writer = csv.writer(file)  # создаем писателя
+            writer.writerow(
+                ('Имя', 'Цена', "Размер", 'Описание', 'Ссылка', 'Код товара')
+            )
+
+        for count in range(len(cards)):
+            with open('brandshop.csv', 'a', encoding='utf=8', newline='') as file:  # a - добавление данных
+                writer = csv.writer(file)
+                writer.writerow(
+                    (
+                        products[count]['Имя'], products[count]['Цена'], products[count]['Размер'], products[count]['Описание'], products[count]['Ссылка'], products[count]['Код товара']
+                    )
+                )
+        print(f'Сохранение данных в {formatt} формат прошло успешно!')
+    except: print('Ошибка сохранения данных, попробуйте еще раз')
+
+
+def conserve_action():
+    if formatt == 'JSON':
+        jsonn()
+
+    if formatt == 'csv':
+        csvv()
+
+    if formatt == 'xlsx':
+        xlsxx()
+
+if is_products == 1:
+    conserve_action()
